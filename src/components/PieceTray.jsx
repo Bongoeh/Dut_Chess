@@ -1,5 +1,5 @@
 import React from 'react';
-import { Chessboard } from 'react-chessboard';
+import { SparePiece } from 'react-chessboard';
 
 const PIECES = [
   { type: 'wP', name: 'White Pawn' }, { type: 'wN', name: 'White Knight' },
@@ -16,7 +16,7 @@ export default function PieceTray({ onSelectPiece, selectedPiece }) {
       <h3 className="text-sm font-semibold mb-3 text-slate-600 uppercase tracking-wider">Piece Tray</h3>
       <div className="grid grid-cols-6 gap-2">
         {PIECES.map((piece) => (
-          <button
+          <div
             key={piece.type}
             onClick={() => onSelectPiece(piece.type)}
             className={`p-1 rounded-md transition-all border-2 ${
@@ -24,13 +24,8 @@ export default function PieceTray({ onSelectPiece, selectedPiece }) {
             }`}
             title={piece.name}
           >
-            <img 
-              src={`https://chessboardjs.com/img/chesspieces/wikipedia/${piece.type}.png`} 
-              alt={piece.name}
-              className="w-full h-auto"
-              referrerPolicy="no-referrer"
-            />
-          </button>
+            <SparePiece pieceType={piece.type} />
+          </div>
         ))}
         <button
           onClick={() => onSelectPiece('eraser')}

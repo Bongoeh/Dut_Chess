@@ -54,7 +54,7 @@ export default function Login() {
 
       if (!userDoc.exists()) {
         // If it's the coach email, create coach profile
-        const isCoachEmail = user.email === 'coach@dut.ac.za' || user.email === 'bongoehn@gmail.com';
+        const isCoachEmail = user.email === 'coach@dut.ac.za' || user.email === 'bongoehn@gmail.com' || user.email === 'thobanisgabuzam@gmail.com';
         const role = isCoachEmail ? 'coach' : 'student';
         const approved = isCoachEmail;
 

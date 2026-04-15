@@ -3,6 +3,7 @@ import { Chess } from 'chess.js';
 import { db } from '../firebase/config';
 import { collection, addDoc, doc, getDoc, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
 import { useNavigate, useParams } from 'react-router-dom';
+import { ChessboardProvider } from 'react-chessboard';
 import BoardEditor from '../components/BoardEditor';
 import PieceTray from '../components/PieceTray';
 import MoveList from '../components/MoveList';
@@ -18,6 +19,32 @@ const START_BOARD = {
   a1: "wR", b1: "wN", c1: "wB", d1: "wQ", e1: "wK", f1: "wB", g1: "wN", h1: "wR"
 };
 
+function toBoardPosition(position) {
+  const mapped = {};
+  if (!position) return mapped;
+
+  for (const [square, piece] of Object.entries(position)) {
+    if (typeof piece === 'string' && piece.length === 2) {
+      mapped[square] = { pieceType: piece };
+    }
+  }
+
+  return mapped;
+}
+
+function arePositionsEqual(a, b) {
+  const posA = a || {};
+  const posB = b || {};
+  const keysA = Object.keys(posA);
+  const keysB = Object.keys(posB);
+
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (posA[key] !== posB[key]) return false;
+  }
+  return true;
+}
+
 export default function LessonEditor() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -31,6 +58,8 @@ export default function LessonEditor() {
   const [moveFrom, setMoveFrom] = useState(null);
   const [loading, setLoading] = useState(false);
   const [resetKey, setResetKey] = useState(0);
+  const [positionHistory, setPositionHistory] = useState([]);
+  const boardPosition = toBoardPosition(position);
 
   useEffect(() => {
     if (id) {
@@ -57,8 +86,10 @@ export default function LessonEditor() {
               });
             });
             setPosition(board);
+            setPositionHistory([]);
           } catch (e) {
             setPosition(START_BOARD);
+            setPositionHistory([]);
           }
         }
       };
@@ -79,25 +110,54 @@ export default function LessonEditor() {
       return;
     }
 
-    const newPos = { ...position };
-    if (selectedPiece === 'eraser') {
-      delete newPos[square];
-    } else if (selectedPiece) {
-      newPos[square] = selectedPiece;
-    }
-    setPosition(newPos);
+    setPosition((prevPosition) => {
+      const newPos = { ...prevPosition };
+      if (selectedPiece === 'eraser') {
+        delete newPos[square];
+      } else if (selectedPiece) {
+        newPos[square] = selectedPiece;
+      }
+
+      if (arePositionsEqual(prevPosition, newPos)) return prevPosition;
+      setPositionHistory((history) => [...history, prevPosition]);
+      return newPos;
+    });
   };
 
   const handlePieceDrop = (source, target, piece) => {
     if (isRecording) {
-      setMoves([...moves, { from: source, to: target }]);
+      const isBoardSquare = (value) => /^[a-h][1-8]$/.test(value);
+      if (!isBoardSquare(source) || !isBoardSquare(target)) {
+        return false;
+      }
+      setMoves((prevMoves) => [...prevMoves, { from: source, to: target }]);
       return true;
     }
-    const newPos = { ...position };
-    delete newPos[source];
-    newPos[target] = piece;
-    setPosition(newPos);
+
+    setPosition((prevPosition) => {
+      const newPos = { ...prevPosition };
+      delete newPos[source];
+      newPos[target] = piece;
+      if (arePositionsEqual(prevPosition, newPos)) return prevPosition;
+      setPositionHistory((history) => [...history, prevPosition]);
+      return newPos;
+    });
     return true;
+  };
+
+  const boardOptions = {
+    position: boardPosition,
+    onSquareClick: ({ square }) => handleSquareClick(square),
+    onPieceDrop: ({ piece, sourceSquare, targetSquare }) => {
+      if (!sourceSquare || !targetSquare) return false;
+      const pieceType = piece?.pieceType ?? piece;
+      return handlePieceDrop(sourceSquare, targetSquare, pieceType);
+    },
+    allowDragging: true,
+    showAnimations: false,
+    animationDurationInMs: 0,
+    darkSquareStyle: { backgroundColor: '#008080' },
+    lightSquareStyle: { backgroundColor: '#e2e8f0' },
   };
 
   const handleSave = async () => {
@@ -153,19 +213,43 @@ export default function LessonEditor() {
   };
 
   const handleClearBoard = () => {
-    setPosition({});
+    setPosition((prevPosition) => {
+      const cleared = {};
+      if (arePositionsEqual(prevPosition, cleared)) return prevPosition;
+      setPositionHistory((history) => [...history, prevPosition]);
+      return cleared;
+    });
     setResetKey(prev => prev + 1);
   };
 
   const handleResetBoard = () => {
-    setPosition({ ...START_BOARD });
+    setPosition((prevPosition) => {
+      const reset = { ...START_BOARD };
+      if (arePositionsEqual(prevPosition, reset)) return prevPosition;
+      setPositionHistory((history) => [...history, prevPosition]);
+      return reset;
+    });
     setResetKey(prev => prev + 1);
   };
 
   const handleUndoMove = () => {
-    if (moves.length > 0) {
-      setMoves(moves.slice(0, -1));
+    if (moveFrom) {
+      setMoveFrom(null);
+      return;
     }
+
+    if (moves.length > 0) {
+      setMoves((prevMoves) => prevMoves.slice(0, -1));
+      return;
+    }
+
+    setPositionHistory((history) => {
+      if (history.length === 0) return history;
+      const previousPosition = history[history.length - 1];
+      setPosition(previousPosition);
+      setResetKey((prev) => prev + 1);
+      return history.slice(0, -1);
+    });
   };
 
   return (
@@ -213,59 +297,56 @@ export default function LessonEditor() {
             </div>
           </div>
 
-          <div className="flex flex-col md:flex-row gap-8">
-            <div className="flex-1">
-              <BoardEditor 
-                position={position} 
-                onSquareClick={handleSquareClick}
-                onPieceDrop={handlePieceDrop}
-                resetKey={resetKey}
-              />
-              <div className="flex justify-center gap-4 mt-4">
-                <button 
-                  onClick={handleResetBoard} 
-                  className="btn-secondary flex items-center gap-2 text-sm"
+          <ChessboardProvider options={boardOptions}>
+            <div className="flex flex-col md:flex-row gap-8">
+              <div className="flex-1">
+                <BoardEditor resetKey={resetKey} />
+                <div className="flex justify-center gap-4 mt-4">
+                  <button 
+                    onClick={handleResetBoard} 
+                    className="btn-secondary flex items-center gap-2 text-sm"
+                  >
+                    <RotateCcw className="w-4 h-4" /> Reset Board
+                  </button>
+                  <button 
+                    onClick={handleClearBoard} 
+                    className="btn-secondary flex items-center gap-2 text-sm text-red-600 hover:bg-red-50"
+                  >
+                    <Trash2 className="w-4 h-4" /> Clear Board
+                  </button>
+                  <button 
+                    onClick={handleUndoMove}
+                    disabled={moves.length === 0 && positionHistory.length === 0 && !moveFrom}
+                    className="btn-secondary flex items-center gap-2 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Undo last move"
+                  >
+                    <ArrowLeft className="w-4 h-4" /> Undo Move
+                  </button>
+                </div>
+              </div>
+              <div className="w-full md:w-64 space-y-4">
+                <PieceTray selectedPiece={selectedPiece} onSelectPiece={(p) => {
+                  setSelectedPiece(p);
+                  setIsRecording(false);
+                }} />
+                
+                <button
+                  onClick={() => {
+                    setIsRecording(!isRecording);
+                    setSelectedPiece(null);
+                  }}
+                  className={`w-full py-3 rounded-lg font-bold flex items-center justify-center gap-2 transition-all ${
+                    isRecording ? 'bg-red-500 text-white' : 'bg-slate-800 text-white hover:bg-slate-700'
+                  }`}
                 >
-                  <RotateCcw className="w-4 h-4" /> Reset Board
+                  {isRecording ? 'Stop Recording Moves' : 'Record Moves'}
                 </button>
-                <button 
-                  onClick={handleClearBoard} 
-                  className="btn-secondary flex items-center gap-2 text-sm text-red-600 hover:bg-red-50"
-                >
-                  <Trash2 className="w-4 h-4" /> Clear Board
-                </button>
-                <button 
-                  onClick={handleUndoMove}
-                  disabled={moves.length === 0}
-                  className="btn-secondary flex items-center gap-2 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                  title="Undo last move"
-                >
-                  <ArrowLeft className="w-4 h-4" /> Undo Move
-                </button>
+                
+                <MoveList moves={moves} />
+                <button onClick={() => setMoves([])} className="text-xs text-red-500 hover:underline">Clear Moves</button>
               </div>
             </div>
-            <div className="w-full md:w-64 space-y-4">
-              <PieceTray selectedPiece={selectedPiece} onSelectPiece={(p) => {
-                setSelectedPiece(p);
-                setIsRecording(false);
-              }} />
-              
-              <button
-                onClick={() => {
-                  setIsRecording(!isRecording);
-                  setSelectedPiece(null);
-                }}
-                className={`w-full py-3 rounded-lg font-bold flex items-center justify-center gap-2 transition-all ${
-                  isRecording ? 'bg-red-500 text-white' : 'bg-slate-800 text-white hover:bg-slate-700'
-                }`}
-              >
-                {isRecording ? 'Stop Recording Moves' : 'Record Moves'}
-              </button>
-              
-              <MoveList moves={moves} />
-              <button onClick={() => setMoves([])} className="text-xs text-red-500 hover:underline">Clear Moves</button>
-            </div>
-          </div>
+          </ChessboardProvider>
         </div>
 
         <div className="space-y-6">

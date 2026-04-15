@@ -66,7 +66,8 @@ service cloud.firestore {
       return isAuthenticated() && (
         getUserData().role == 'coach' || 
         request.auth.token.email == 'coach@dut.ac.za' ||
-        request.auth.token.email == 'bongoehn@gmail.com'
+        request.auth.token.email == 'bongoehn@gmail.com' ||
+        request.auth.token.email == 'thobanisgabuzam@gmail.com'
       );
     }
 
@@ -93,7 +94,7 @@ service cloud.firestore {
       // Allow creation of own profile. Enforce approved=false for students.
       allow create: if isAuthenticated() && isOwner(userId) && (
         (request.resource.data.role == 'student' && request.resource.data.approved == false) ||
-        (request.auth.token.email == 'coach@dut.ac.za' || request.auth.token.email == 'bongoehn@gmail.com')
+        (request.auth.token.email == 'coach@dut.ac.za' || request.auth.token.email == 'bongoehn@gmail.com' || request.auth.token.email == 'thobanisgabuzam@gmail.com')
       );
       
       allow update: if isAuthenticated() && (
