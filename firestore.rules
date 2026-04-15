@@ -1,0 +1,139 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {uid}
+    // Fields:
+    //   - name: string (required)
+    //   - email: string (required, email format)
+    //   - role: string (required, 'coach' | 'student')
+    //   - studentNumber: string (optional, for students)
+    //   - approved: boolean (required)
+    //   - createdAt: timestamp (required)
+    //
+    // Collection: lessons
+    // Document ID: {lessonId}
+    // Fields:
+    //   - title: string (required)
+    //   - description: string (optional)
+    //   - difficulty: string (required, 'Beginner' | 'Intermediate' | 'Advanced')
+    //   - startingFEN: string (required)
+    //   - moves: list (required, objects with {from, to, promotion})
+    //   - coachId: string (optional)
+    //   - createdAt: timestamp (required)
+    //
+    // Collection: messages
+    // Document ID: {messageId}
+    // Fields:
+    //   - senderId: string (required)
+    //   - receiverId: string (required)
+    //   - content: string (required, max 1000 chars)
+    //   - timestamp: timestamp (required)
+    //   - read: boolean (required)
+    //
+    // Collection: settings
+    // Document ID: app
+    // Fields:
+    //   - appName: string
+    //   - logoUrl: string
+    //   - coachBio: string
+    //   - coachPhotoUrl: string
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isCoach() {
+      return isAuthenticated() && (
+        getUserData().role == 'coach' || 
+        request.auth.token.email == 'coach@dut.ac.za' ||
+        request.auth.token.email == 'bongoehn@gmail.com'
+      );
+    }
+
+    function isApprovedStudent() {
+      return isAuthenticated() && getUserData().role == 'student' && getUserData().approved == true;
+    }
+
+    function isValidEmail(email) {
+      return email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // Coach can manage all users. Students can read their own profile.
+      allow read: if isAuthenticated() && (isOwner(userId) || isCoach());
+      
+      // Allow creation of own profile. Enforce approved=false for students.
+      allow create: if isAuthenticated() && isOwner(userId) && (
+        (request.resource.data.role == 'student' && request.resource.data.approved == false) ||
+        (request.auth.token.email == 'coach@dut.ac.za' || request.auth.token.email == 'bongoehn@gmail.com')
+      );
+      
+      allow update: if isAuthenticated() && (
+        isCoach() || 
+        (isOwner(userId) && 
+         request.resource.data.role == resource.data.role && 
+         request.resource.data.approved == resource.data.approved)
+      );
+      allow delete: if isCoach();
+    }
+
+    match /lessons/{lessonId} {
+      // Approved students and coach can read lessons. Only coach can write.
+      allow read: if isAuthenticated() && (isApprovedStudent() || isCoach());
+      allow write: if isCoach();
+    }
+
+    match /messages/{messageId} {
+      // Users can read messages where they are sender or receiver.
+      // Coach can read all messages (for the grouped view).
+      allow read: if isAuthenticated() && (
+        request.auth.uid == resource.data.senderId || 
+        request.auth.uid == resource.data.receiverId || 
+        isCoach()
+      );
+      
+      allow create: if isAuthenticated() && (
+        request.resource.data.senderId == request.auth.uid &&
+        request.resource.data.content.size() <= 1000
+      );
+      
+      allow update: if isAuthenticated() && (
+        request.auth.uid == resource.data.receiverId && 
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+      ) || isCoach();
+    }
+
+    match /settings/app {
+      allow read: if isAuthenticated();
+      allow write: if isCoach();
+    }
+  }
+}
